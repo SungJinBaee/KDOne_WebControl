@@ -85,6 +85,17 @@ class Schedules:
             rows = self.db.execute("SELECT * FROM jobs WHERE status IN ('pending','running') OR id IN (SELECT id FROM jobs ORDER BY due DESC LIMIT 200) OR id IN (SELECT pair_id FROM jobs WHERE status IN ('pending','running')) ORDER BY due DESC").fetchall()
             return [{**dict(row), "action": json.loads(row["action"])} for row in rows]
 
+    def history(self, page=1):
+        if type(page) is not int or page<1:
+            raise HomeError('페이지 번호를 확인하세요.')
+        with self.lock:
+            total=self.db.execute('SELECT count(*) FROM jobs').fetchone()[0]
+            pages=max(1,(total+19)//20)
+            page=min(page,pages)
+            rows=self.db.execute('SELECT * FROM jobs ORDER BY due DESC,id DESC LIMIT 20 OFFSET ?',((page-1)*20,)).fetchall()
+            return {'items':[{**dict(row),'action':json.loads(row['action'])} for row in rows],
+                    'page':page,'pages':pages,'total':total,'page_size':20,'connected':self.service.connected}
+
     def _prepare(self, action, setup):
         with self.service.lock:
             clean, device = self.service.validate(action)
@@ -204,8 +215,6 @@ class Schedules:
 
     def run_automation(self, identity):
         with self.service.lock, self.lock, self.db:
-            if not self.service.connected:
-                raise HomeError("기기 연결이 필요합니다.", 409)
             row = self.db.execute("SELECT * FROM automations WHERE id=?", (identity,)).fetchone()
             if not row:
                 raise HomeError("자동화를 찾지 못했습니다.", 404)
@@ -378,11 +387,11 @@ class Schedules:
     def tick(self, now=None):
         now = time.time() if now is None else now
         self._materialize(now)
-        if not self.service.connected:
-            return  # Due jobs remain pending until re-authentication.
         with self.lock:
             rows = self.db.execute("SELECT * FROM jobs WHERE status='pending' AND due<=? ORDER BY due", (now,)).fetchall()
         for row in rows:
+            if not self.service.connected and not (row['automation_id'] and row['id']==row['pair_id']):
+                continue
             self._execute(row, now)
 
     def _execute(self, row, now):
@@ -404,6 +413,8 @@ class Schedules:
             if not changed:
                 return
             try:
+                if row['automation_id'] and row['id']==row['pair_id']:
+                    self.service.prepare_automation()
                 action = json.loads(row["action"])
                 with self.service.lock:
                     steps = action.get("setup", [])

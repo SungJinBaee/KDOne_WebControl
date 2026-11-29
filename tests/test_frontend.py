@@ -30,10 +30,10 @@ def test_webstation_bundle_has_matched_assets_and_no_secrets():
     package_webstation.package()
     root = Path(__file__).resolve().parents[1]
     with ZipFile(root / "artifacts/kdone-webstation.zip") as archive:
-        assert set(archive.namelist()) == {"index.html", "static/app.js", "static/app.css", "api.php"}
+        assert set(archive.namelist()) == {"index.html", "static/app.js", "static/app.css", "static/cooling.js", "static/cooling.css", "api.php"}
         html = archive.read("index.html").decode("utf-8")
         assert 'content="api.php?path="' in html
-        for name in ("static/app.js", "static/app.css"):
+        for name in ("static/app.js", "static/app.css", "static/cooling.js", "static/cooling.css"):
             version = hashlib.sha256(archive.read(name)).hexdigest()[:12]
             assert f'{name}?v={version}' in html
         assert 'id="settings-auth-updated"' in html

@@ -2,8 +2,7 @@ services:
   kdone:
     build: .
     restart: unless-stopped
-    ports:
-      - "127.0.0.1:8088:8088"
+    network_mode: host
     environment:
       KDONE_CONFIG_DIR: /app/config
       TZ: Asia/Seoul

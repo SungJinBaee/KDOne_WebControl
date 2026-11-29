@@ -8,6 +8,7 @@ def package():
     files = [root / name for name in (
         "compose.yaml", "Dockerfile", ".dockerignore", ".env.example",
         "requirements.txt", "requirements-web.txt", "home_service.py",
+        "samsung_local.py", "samsung_options.py", "cooling_shortcuts.py", "errors.py", "LOCAL_SAMSUNG_SETUP.md", "COOLING_INTEGRATION.md", "README.md", "config/samsung_local.example.json",
         "schedules.py", "webapp.py", "config_store.py", "energy_usage.py", "usage_archive.py", "NAS_SETUP.md", "WEB_STATION_SETUP.md", "EXTERNAL_API.md",
         "config/settings.example.json", "config/secrets.example.json")]
     for directory in ("templates", "static"):
@@ -27,7 +28,7 @@ def package():
         forbidden = {".venv", ".tools", ".git", "data", "__pycache__"}
         assert not any(forbidden.intersection(Path(name).parts) for name in names)
         assert ".env" not in names
-        assert not {"config/settings.json", "config/secrets.json"}.intersection(names)
+        assert not {"config/settings.json", "config/secrets.json", "config/samsung_local.json"}.intersection(names)
     print(f"{target}\n{len(names)} files, {target.stat().st_size:,} bytes; archive verified")
 
 

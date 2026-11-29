@@ -15,9 +15,12 @@ from home_service import HomeError, HomeService
 from schedules import Schedules
 from config_store import ConfigStore, ConfigError
 from usage_archive import UsageArchive
+from samsung_local import SamsungLocalService
+from errors import HubError
+from cooling_shortcuts import CoolingShortcuts
 
 
-def create_app(config=None, service=None):
+def create_app(config=None, service=None, local_client=None):
     config = config or {}
     demo = config.get("DEMO", os.environ.get("KDONE_DEMO") == "1")
     store = ConfigStore(config.get("CONFIG_DIR", os.environ.get("KDONE_CONFIG_DIR", str(Path(__file__).parent / "config"))))
@@ -45,6 +48,10 @@ def create_app(config=None, service=None):
     app.extensions["config_store"] = store
     archive = UsageArchive(Path(app.config["DATA_DIR"]) / ("demo-usage.sqlite3" if demo or home.demo else "usage.sqlite3"), home)
     app.extensions["usage_archive"] = archive
+    local = SamsungLocalService(store, demo=demo, client=local_client)
+    app.extensions["samsung_local"] = local
+    shortcuts = CoolingShortcuts(Path(app.config["DATA_DIR"]) / ("demo-cooling.sqlite3" if demo else "cooling.sqlite3"), local)
+    app.extensions["cooling_shortcuts"] = shortcuts
     failures = {}
     rate_lock = threading.Lock()
     if app.config["START_SCHEDULER"]:
@@ -53,6 +60,8 @@ def create_app(config=None, service=None):
             home.start_maintenance()
             atexit.register(home.stop_maintenance)
         jobs.start()
+        shortcuts.start()
+        atexit.register(shortcuts.close)
         atexit.register(jobs.close)
         if not home.demo:
             archive.start()
@@ -97,6 +106,7 @@ def create_app(config=None, service=None):
         response.headers["Content-Security-Policy"] = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
         return response
 
+    @app.errorhandler(HubError)
     @app.errorhandler(HomeError)
     def known_error(error):
         return jsonify(error=str(error)), error.status
@@ -272,6 +282,13 @@ def create_app(config=None, service=None):
     def schedule_list():
         return jsonify(items=jobs.list(), timers=jobs.timer_list(), automations=jobs.automation_list(), connected=home.connected)
 
+    @app.get('/api/schedules/history')
+    def schedule_history():
+        raw=request.args.get('page','1')
+        if not raw.isascii() or not raw.isdigit() or len(raw)>8:
+            raise HomeError('페이지 번호를 확인하세요.')
+        return jsonify(jobs.history(int(raw)))
+
     @app.post("/api/timers")
     def timer_add():
         data = request.get_json()
@@ -322,6 +339,58 @@ def create_app(config=None, service=None):
     def schedule_cancel(job_id):
         jobs.cancel(job_id)
         return jsonify(message="예약을 취소했습니다. 현재 기기 상태는 바꾸지 않습니다.")
+
+    @app.get("/api/cooling/state")
+    def cooling_state():
+        connection = local.state()
+        devices = connection.pop("devices")
+        return jsonify(home_name=store.settings()["home_name"], demo=demo,
+                       connected=connection["connected"], devices=devices,
+                       integrations={"samsung_local": connection})
+
+    @app.post("/api/local/connect")
+    def cooling_connect():
+        connection = local.refresh(automatic=request.get_json().get('automatic') is True)
+        return jsonify(message="에어컨 전원 상태를 조회했습니다.", count=len(connection["devices"]))
+
+    @app.post("/api/local/refresh")
+    def cooling_refresh():
+        connection = local.refresh(automatic=request.get_json().get('automatic') is True)
+        return jsonify(message="에어컨 상태를 갱신했습니다.", count=len(connection["devices"]))
+
+    @app.post("/api/local/disconnect")
+    def cooling_disconnect():
+        local.disconnect()
+        return jsonify(message="조회 결과를 초기화했습니다. 기기 등록과 PSK는 유지됩니다.")
+
+    @app.post("/api/local/options")
+    def cooling_options():
+        return jsonify(local.options(request.get_json().get("device_id")))
+
+    @app.post("/api/local/control")
+    def cooling_control():
+        payload = request.get_json()
+        if payload.get("confirm") is not True:
+            raise HubError("제어 확인이 필요합니다.")
+        return jsonify(local.control(payload.get("action")))
+
+    @app.get('/api/cooling/shortcuts')
+    def cooling_shortcuts_list():
+        return jsonify(shortcuts.list())
+
+    @app.post('/api/cooling/shortcuts')
+    def cooling_shortcuts_save():
+        data=request.get_json()
+        return jsonify(id=shortcuts.save(data.get('name'),data.get('steps'),data.get('id')))
+
+    @app.post('/api/cooling/shortcuts/<identity>/<operation>')
+    def cooling_shortcuts_action(identity,operation):
+        if operation=='run':
+            return jsonify(id=shortcuts.run(identity))
+        if operation=='delete':
+            shortcuts.delete(identity)
+            return jsonify(message='삭제했습니다.')
+        raise HubError('지원하지 않는 동작입니다.',404)
 
     return app
 

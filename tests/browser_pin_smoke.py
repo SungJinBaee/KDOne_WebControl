@@ -136,6 +136,7 @@ def main():
             server.server_close()
             thread.join(timeout=5)
             app.extensions['jobs'].close()
+            app.extensions['cooling_shortcuts'].close()
 
 
 if __name__ == '__main__':

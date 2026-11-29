@@ -8,6 +8,7 @@ const tabs = {overview:["우리 집을 한눈에.","공간의 빛과 온도, 공
 let csrf = "", state = {connected:false, devices:{}}, currentTab = "overview", jobs = [], pendingConfirm = null, timer;
 let initialized = false, loading = false, externalSettings = {};
 const fieldLabels = {OnOffStatus:"조명", PowerStatus:"환기 전원", Heating:"난방 전원", Mode:"모드", WindPower:"풍량", SettingTemp:"설정 온도", GasValveStatus:"가스밸브", InductionStatus:"쿡탑"};
+tabs.cooling = ["우리 집에 맞는 시원함.", "에어컨 전원과 온도·바람 설정을 관리하세요.", "냉방"];
 tabs.usage = ["우리 집 사용량을 한눈에.", "전기·수도·난방·온수·가스 사용량을 기간별로 확인하세요.", "사용량"];
 
 async function api(path, data) {
@@ -19,6 +20,11 @@ async function api(path, data) {
   try { result = await response.json(); } catch { throw new Error("서버 응답을 확인할 수 없습니다."); }
   if (!response.ok) {
     if (response.status === 401 && path !== "login") { initialized=false; await bootstrap(); }
+    if (response.status === 403 && (path.startsWith("local/")||path.startsWith("cooling/"))) {
+      // An expired session loses its CSRF token before the auth check runs.
+      const info = await api("session");
+      if (!info.authenticated) { initialized=false; await bootstrap(); }
+    }
     throw new Error(result.error || "요청을 처리하지 못했습니다.");
   }
   return result;
@@ -68,7 +74,7 @@ function resetPinKeypad() {
 function showDialog(id) {
   const dialog=$(id);
   if(!dialog.open) {
-    if(id === "admin-dialog") { resetPinKeypad(); $("admin-error").textContent=""; $("usage-result").replaceChildren(); $("usage-status").textContent="로그인 후 조회하세요."; }
+    if(id === "admin-dialog") { window.cooling.setAuthenticated(false); $("jobs-history-dialog").close(); $("jobs-list").replaceChildren(); resetPinKeypad(); $("admin-error").textContent=""; $("usage-result").replaceChildren(); $("usage-status").textContent="로그인 후 조회하세요."; }
     dialog.showModal();
     if(id === "admin-dialog") $("admin-pin").focus();
   }
@@ -106,6 +112,10 @@ function setTab(tab) {
   document.querySelectorAll("[data-section]").forEach(section=>section.hidden=tab!=="overview" && section.dataset.section!==tab);
   $("schedules-panel").hidden=tab!=="schedules"; $("settings-panel").hidden=tab!=="settings";
   $("usage-panel").hidden=tab!=="usage";
+  $("cooling-panel").hidden=tab!=="cooling";
+  if(tab==="cooling"&&initialized) window.cooling.activate();
+  else window.cooling.hide();
+  updateSharedRefresh();
   document.querySelectorAll("[data-tab]").forEach(button=>{const active=button.dataset.tab===tab; button.classList.toggle("active",active); button.setAttribute("aria-current",active?"page":"false");});
   if(tab==="schedules") loadJobs().catch(error=>toast(error.message,true));
   if(tab==="usage") loadUsageMaintenance();
@@ -180,9 +190,15 @@ async function refresh(remote=true) {
   try { externalSettings=await api("settings");$("saved-code-request").hidden=!externalSettings.saved_account;
     if(!$("complex-query").value||!$("connect-dialog").open)$("complex-query").value=externalSettings.complex_name||"";
     state=await api(`state${remote?"?refresh=1":""}`);render();await loadJobs(); }
-  finally {loading=false;$("refresh").disabled=false;}
+  finally {loading=false;updateSharedRefresh();}
 }
-$("refresh").addEventListener("click",()=>refresh().catch(error=>toast(error.message,true)));
+function updateSharedRefresh() {
+  $("refresh").disabled=loading||(currentTab==="cooling"&&window.cooling.isBusy());
+}
+$("refresh").addEventListener("click",()=>{
+  const action=currentTab==="cooling"?window.cooling.refreshPower():refresh();
+  action.catch(error=>toast(error.message,true));
+});
 
 document.addEventListener("click",async event=>{
   const step=event.target.closest("[data-step]");
@@ -240,7 +256,7 @@ $("admin-form").addEventListener("submit",async event=>{
   if(pinBusy || !/^[0-9]{6}$/.test($("admin-pin").value)) return;
   pinBusy=true;$("admin-pin").readOnly=true;updatePinSubmit();
   $("pin-keypad").querySelectorAll("button").forEach(button=>button.disabled=true);
-  try {const result=await api("login",{pin:$("admin-pin").value});csrf=result.csrf;$("admin-pin").value="";$("admin-dialog").close();initialized=true;await refresh();}
+  try {const result=await api("login",{pin:$("admin-pin").value});csrf=result.csrf;$("admin-pin").value="";$("admin-dialog").close();initialized=true;window.cooling.setAuthenticated(true);await refresh();}
   catch(error){resetPinKeypad();$("admin-error").textContent=error.message;}
   finally{pinBusy=false;$("admin-pin").readOnly=false;$("pin-keypad").querySelectorAll("button").forEach(button=>button.disabled=false);updatePinSubmit();}
 });
@@ -382,7 +398,6 @@ async function loadJobs(){
   const timers=jobs.filter(job=>job.kind==="timer"&&!savedTimers.some(item=>item.id===job.id)&&job.id===job.pair_id&&jobs.some(row=>row.pair_id===job.id&&row.id!==job.id&&["pending","running","failed"].includes(row.status)));
   $("timers-list").innerHTML=(savedTimers.map(item=>`<article class="job"><div class="job-body"><h3>${esc(item.label)}</h3><p>${esc(sequenceSummary(item.sequence))}</p><p>${item.next_due?esc(date(item.next_due)):""}</p>${item.error?`<small>${esc(item.error)}</small>`:""}</div><button class="text-button" data-edit-timer="${esc(item.id)}">수정</button><button class="button secondary" data-stop-timer="${esc(item.id)}">취소</button></article>`).join("")+timers.map(job=>{const off=jobs.find(row=>row.pair_id===job.id&&row.id!==job.id);const active=off&&["pending","failed"].includes(off.status);return `<article class="job"><div class="job-body"><h3>${esc(job.label)}</h3><p>종료 ${esc(off?date(off.due):"—")} · ${esc(labels[off?.status]||"대기")}</p>${off?.error?`<small>${esc(off.error)}</small>`:""}</div><button class="text-button" data-edit-timer="${esc(job.id)}">수정</button>${active?`<button class="button secondary" data-stop-timer="${esc(job.id)}">지금 종료</button>`:""}</article>`;}).join(""))||'<div class="empty">등록된 타이머가 없습니다.</div>';
   $("automations-list").innerHTML=result.automations.map(item=>{const rule=item.rule;const repeat=rule.kind==="interval"?`${rule.minutes}분마다`:rule.kind==="daily"?`매일 ${rule.at}`:`${rule.days.map(day=>["월","화","수","목","금","토","일"][day]).join("·")} ${rule.at}`;return `<article class="job"><div class="job-body"><h3>${esc(item.label)}</h3><p>${esc(repeat)} · ${item.action.sequence?esc(sequenceSummary(item.action.sequence)):`${item.duration}분 동작 후 끄기`}</p><p>${item.enabled?`다음 시작 ${esc(date(item.next_due))}`:"일시정지됨"}${item.last_status?` · 최근 실행 ${esc(labels[item.last_status]||item.last_status)}`:""}</p>${item.last_error?`<small>${esc(item.last_error)}</small>`:""}</div><button class="text-button" data-edit-automation="${esc(item.id)}">수정</button><button class="text-button" data-automation="${esc(item.id)}" data-operation="toggle" data-enabled="${!item.enabled}">${item.enabled?"일시정지":"재개"}</button><button class="text-button" data-automation="${esc(item.id)}" data-operation="delete">삭제</button></article>`;}).join("")||'<div class="empty">등록된 자동화가 없습니다.</div>';
-  $("jobs-list").innerHTML=jobs.length?jobs.map(job=>{const date=new Date(job.due*1000).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",hour12:false});return `<article class="job"><span class="summary-icon mint">${icon("clock")}</span><div class="job-body"><h3>${esc(job.label)}</h3><p>${esc(date)} · ${esc(fieldLabels[job.action.field]||job.action.field)} ${esc(job.action.value)}</p>${job.error?`<small>${esc(job.error)}</small>`:""}</div><span class="job-state ${esc(job.status)}">${esc(labels[job.status]||job.status)}</span>${job.status==="pending"&&job.kind==="legacy"?`<button class="text-button" data-cancel-job="${esc(job.id)}">취소</button>`:""}</article>`;}).join(""):'<div class="empty">등록된 예약이 없습니다. 첫 번째 예약을 추가해 보세요.</div>';
 }
 $("timers-list").addEventListener("click",async event=>{
   const edit=event.target.closest("[data-edit-timer]");if(edit){editSchedule("timer",edit.dataset.editTimer);return;}
@@ -397,12 +412,37 @@ $("automations-list").addEventListener("click",async event=>{
 $("jobs-list").addEventListener("click",async event=>{
   const button=event.target.closest("[data-cancel-job]");if(!button)return;
   if(!await confirmAction("예약 취소","대기 중인 예약을 취소합니다. 현재 기기 상태는 바뀌지 않습니다. 자동 끄기를 취소하면 기기가 계속 켜져 있을 수 있습니다."))return;
-  try {toast((await api(`schedules/${button.dataset.cancelJob}/cancel`,{})).message);await loadJobs();}catch(error){toast(error.message,true);}
+  try {toast((await api(`schedules/${button.dataset.cancelJob}/cancel`,{})).message);await loadJobs();if($("jobs-history-dialog").open)await loadJobHistory(historyPage);}catch(error){toast(error.message,true);}
 });
+let historyPage=1,historyPages=1,historyGeneration=0;
+async function loadJobHistory(page=1){
+  const token=++historyGeneration;
+  for(const id of ['jobs-history-prev','jobs-history-next','jobs-history-reload'])$(id).disabled=true;
+  $('jobs-history-error').textContent='';
+  try{
+    const result=await api('schedules/history?page='+page);
+    if(token!==historyGeneration||!$('jobs-history-dialog').open)return;
+    historyPage=result.page;historyPages=result.pages;
+    $('jobs-history-page').textContent=historyPage+' / '+historyPages+' · '+result.total+'건 · 페이지당 20건';
+    renderJobHistory(result.items,result.connected);
+  }catch(error){if(token===historyGeneration)$('jobs-history-error').textContent=error.message;}
+  finally{if(token===historyGeneration){$('jobs-history-prev').disabled=historyPage<=1;$('jobs-history-next').disabled=historyPage>=historyPages;$('jobs-history-reload').disabled=false;}}
+}
+function renderJobHistory(items,connected){
+  const labels={pending:connected?"대기 중":"연결 대기",running:"실행 중",done:"완료",failed:"실패",cancelled:"취소됨",skipped:"시작 생략"};
+  $("jobs-list").innerHTML=items.length?items.map(job=>{const date=new Date(job.due*1000).toLocaleString("ko-KR",{timeZone:"Asia/Seoul",hour12:false});return `<article class="job"><span class="summary-icon mint">${icon("clock")}</span><div class="job-body"><h3>${esc(job.label)}</h3><p>${esc(date)} · ${esc(fieldLabels[job.action.field]||job.action.field)} ${esc(job.action.value)}</p>${job.error?`<small>${esc(job.error)}</small>`:""}</div><span class="job-state ${esc(job.status)}">${esc(labels[job.status]||job.status)}</span>${job.status==="pending"&&job.kind==="legacy"?`<button class="text-button" data-cancel-job="${esc(job.id)}">취소</button>`:""}</article>`;}).join(""):'<div class="empty">등록된 예약이 없습니다. 첫 번째 예약을 추가해 보세요.</div>';
+}
+$('jobs-history-open').addEventListener('click',()=>{$('jobs-history-dialog').showModal();loadJobHistory(1);});
+$('jobs-history-close').addEventListener('click',()=>$('jobs-history-dialog').close());
+$('jobs-history-dialog').addEventListener('close',()=>{historyGeneration++;});
+$('jobs-history-prev').addEventListener('click',()=>loadJobHistory(historyPage-1));
+$('jobs-history-next').addEventListener('click',()=>loadJobHistory(historyPage+1));
+$('jobs-history-reload').addEventListener('click',()=>loadJobHistory(historyPage));
+
 async function bootstrap(){
   try {const info=await api("session");csrf=info.csrf;$("demo-tag").hidden=!info.demo;
     if(!info.authenticated){showDialog("admin-dialog");return;}
-    $("admin-dialog").close();initialized=true;await refresh();
+    $("admin-dialog").close();initialized=true;window.cooling.setAuthenticated(true);await refresh();
   }catch(error){toast(error.message,true);}
 }
 const usageToday = new Intl.DateTimeFormat("en-CA", {timeZone:"Asia/Seoul",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
@@ -569,6 +609,7 @@ $("usage-edit-form").addEventListener("submit",async event=>{
   }catch(error){$("usage-edit-status").textContent=error.message;usageEditVersion=null;}
 });
 $("today").textContent=new Date().toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul",year:"numeric",month:"long",day:"numeric",weekday:"short"});
+window.cooling.configure(api,updateSharedRefresh);
 bootstrap();
 setInterval(()=>{if(initialized&&!document.hidden&&!document.querySelector("dialog[open]")&&!document.activeElement?.matches("input,select")&&!loading)refresh().catch(error=>toast(error.message,true));},60000);
 setInterval(()=>{if(initialized&&currentTab==="schedules"&&!document.hidden&&!document.querySelector("dialog[open]")&&!loading)loadJobs().catch(error=>toast(error.message,true));},5000);

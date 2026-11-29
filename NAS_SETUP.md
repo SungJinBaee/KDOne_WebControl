@@ -1,3 +1,7 @@
+# 냉방 통합 업데이트
+
+냉방 통합 배포는 [COOLING_INTEGRATION.md](COOLING_INTEGRATION.md)를 우선 참고하세요. 호스트 네트워크와 루프백 API를 사용하며 기존 KDOne 프로젝트 폴더·config·데이터 볼륨을 유지합니다. 삼성 설정은 기존 Home Control Hub의 `samsung_local.json`만 별도로 옮깁니다.
+
 # KDOne 웹 관리 · NAS 배포
 
 ## 사용량 메뉴 업데이트

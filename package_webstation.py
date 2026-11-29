@@ -31,7 +31,7 @@ def package():
             archive.writestr(name, content)
     with ZipFile(target) as archive:
         assert archive.testzip() is None
-        assert set(archive.namelist()) == {"index.html", "api.php", "static/app.js", "static/app.css"}
+        assert set(archive.namelist()) == {"index.html", "api.php", "static/app.js", "static/app.css", "static/cooling.js", "static/cooling.css"}
     print(f"{target}\n{len(files)} frontend files; matched HTML/JS/CSS, no credentials or Python source")
 
 

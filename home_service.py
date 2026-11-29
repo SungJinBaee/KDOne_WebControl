@@ -208,6 +208,14 @@ class HomeService:
             self.cache.clear()
             return True
 
+    def prepare_automation(self):
+        """Refresh tokens using saved certification, without requesting a new wallpad code."""
+        with self.lock:
+            if self.demo:
+                return
+            if not self.restore_connection(force=True):
+                raise HomeError(self.auth_warning or self.connection_message or "자동화 시작 전 연결 갱신에 실패했습니다.", 409)
+
     def maintain_connection(self):
         with self.lock:
             if self.pending and self.pending[1] < time.monotonic():

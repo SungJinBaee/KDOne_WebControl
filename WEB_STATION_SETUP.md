@@ -1,3 +1,7 @@
+# 냉방 통합 화면
+
+냉방 메뉴 추가 버전은 `static/cooling.js`, `static/cooling.css`가 포함된 총 6개 파일입니다. 기존 화면과 함께 `index.html`, `api.php`, `static/` 전체를 교체하세요. 새 냉방 API 허용 경로가 필요하므로 PHP 파일도 교체합니다. Python 변경도 포함하므로 이번 업데이트는 Docker를 재빌드해야 합니다. 자세한 순서는 [COOLING_INTEGRATION.md](COOLING_INTEGRATION.md)를 참고하세요.
+
 # Web Station에서 화면 제공하기
 
 현재 `Cannot set properties of null (setting 'textContent')`는 최신 JavaScript와 이전 HTML이
@@ -32,13 +36,15 @@ Python 컨테이너와 계정·예약 데이터는 그대로 사용합니다. �
 
 1. `artifacts/kdone-webstation.zip`을 NAS에 업로드합니다.
 2. File Station의 `web` 공유 폴더 아래 `kdone` 폴더를 만들고 그 안에 압축을 풉니다.
-   다음 네 파일만 공개 웹 폴더에 있어야 합니다.
+   냉방 통합 버전은 다음 여섯 파일을 공개 웹 폴더에 함께 복사합니다.
 
    ```text
    index.html
    api.php
    static/app.js
    static/app.css
+   static/cooling.js
+   static/cooling.css
    ```
 
 3. Web Station에서 이 폴더를 문서 루트로 하는 PHP 웹 서비스를 등록합니다.
