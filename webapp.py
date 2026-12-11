@@ -168,8 +168,11 @@ def create_app(config=None, service=None, local_client=None):
 
     @app.get("/api/usage")
     def usage_info():
+        compare = request.args.get("compare", "0")
+        same_date = compare == "same_date"
         return jsonify(archive.query(request.args.get("category"), request.args.get("period"),
-                                         request.args.get("selected"), request.args.get("compare", "0")))
+                                     request.args.get("selected"), "1" if same_date else compare,
+                                     compare_range="same_date" if same_date else "full"))
 
     @app.get("/api/usage/status")
     def usage_status():

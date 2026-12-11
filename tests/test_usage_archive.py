@@ -31,6 +31,51 @@ def current(archive):
     return archive.history('Electricity','2026-11-20')['current']
 
 
+@pytest.mark.parametrize('missing',[None,'','  '])
+def test_zero_to_empty_amount_does_not_need_review(archive,missing):
+    add(archive,'0')
+    add(archive,missing)
+    assert not archive.reviews()
+    assert current(archive)['amount']=='0'
+    observations=archive.history('Electricity','2026-11-20')['observations']
+    assert len(observations)==2 and not observations[0]['valid']
+
+
+def test_zero_to_missing_row_and_back_is_exempt(archive):
+    add(archive,'0')
+    archive.ingest('Electricity',date(2026,11,20),date(2026,11,20),{'Resources':[]},'test')
+    assert not archive.reviews() and current(archive)['amount']=='0'
+    add(archive,'0')
+    assert not archive.reviews()
+
+
+def test_missing_to_zero_retires_missing_review(archive):
+    add(archive,None)
+    assert archive.reviews()
+    add(archive,'0')
+    assert not archive.reviews() and current(archive)['amount']=='0'
+    with archive.db() as db:
+        assert db.execute('SELECT status FROM reviews').fetchone()[0]=='exempt'
+
+
+def test_existing_zero_missing_reviews_retired_but_bad_values_preserved(archive):
+    add(archive,'0');add(archive,None);add(archive,'-1')
+    with archive.db() as db:
+        observation=db.execute('SELECT id FROM observations WHERE amount IS NULL ORDER BY id LIMIT 1').fetchone()[0]
+        db.execute("INSERT INTO reviews(observation,category,day,old_amount,old_unit,base_version,reason) VALUES(?,?,?,?,?,?,?)",
+            (observation,'Electricity','2026-11-20','0','kWh',1,'missing'))
+    reloaded=UsageArchive(archive.path,archive.home)
+    reviews=reloaded.reviews()
+    assert len(reviews)==1 and '-1' in reviews[0]['raw']
+    assert current(archive)['amount']=='0'
+
+
+def test_nonzero_to_missing_still_requires_review(archive):
+    add(archive,'1');add(archive,None)
+    assert len(archive.reviews())==1
+    assert current(archive)['amount']=='1'
+
+
 def test_threshold_zero_unit_and_raw_immutable(archive):
     add(archive)
     add(archive,'119.9')

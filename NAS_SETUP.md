@@ -1,5 +1,7 @@
 # 냉방 통합 업데이트
 
+사용량 검토는 `0 ↔ 값 없음` 변화를 제외합니다. 빈 Amount(null·빈 문자열)와 재조회 응답 누락이 해당하며, 원본 이력은 유지합니다. 0에서 누락으로 바뀌면 확정값 0을 그대로 유지하고, 누락 후 유효한 0이 들어오면 정상 반영합니다. 기존 같은 유형의 검토 대기는 서버 시작 시 제외 상태로 정리합니다. 음수·숫자가 아닌 값·중복 응답·단위 오류와 0이 아닌 값의 누락은 계속 검토합니다. Python 변경이므로 Docker 재빌드가 필요합니다.
+
 냉방 통합 배포는 [COOLING_INTEGRATION.md](COOLING_INTEGRATION.md)를 우선 참고하세요. 호스트 네트워크와 루프백 API를 사용하며 기존 KDOne 프로젝트 폴더·config·데이터 볼륨을 유지합니다. 삼성 설정은 기존 Home Control Hub의 `samsung_local.json`만 별도로 옮깁니다.
 
 # KDOne 웹 관리 · NAS 배포
@@ -381,16 +383,16 @@ Windows Edge가 설치되어 있고 8088 포트에 데모가 실행 중일 때 �
 |---|---|
 | `schedules.py` | `/volume1/docker/kdone-home/schedules.py` |
 | `webapp.py` | `/volume1/docker/kdone-home/webapp.py` |
-| `artifacts/webstation/index.html` | `/volume1/web/kdone/index.html` |
-| `artifacts/webstation/api.php` | `/volume1/web/kdone/api.php` |
-| `artifacts/webstation/static/app.js` | `/volume1/web/kdone/static/app.js` |
-| `artifacts/webstation/static/app.css` | `/volume1/web/kdone/static/app.css` |
+| `artifacts/web/index.html` | `/volume1/web/kdone/index.html` |
+| `artifacts/web/api.php` | `/volume1/web/kdone/api.php` |
+| `artifacts/web/static/app.js` | `/volume1/web/kdone/static/app.js` |
+| `artifacts/web/static/app.css` | `/volume1/web/kdone/static/app.css` |
 
-Python 파일 복사 후 NAS SSH에서 `cd /volume1/docker/kdone-home`을 실행하고 `sudo docker compose up -d --build`로 재빌드·재실행합니다. 화면 파일 복사 후 브라우저에서 Ctrl+F5로 새로고침합니다. 실제 `config/settings.json`, `config/secrets.json`과 데이터 볼륨은 유지하세요. 개발 시 `python package_webstation.py`를 실행하면 `artifacts/webstation/`에 복사용 최신 파일이 생성됩니다.
+Python 파일 복사 후 NAS SSH에서 `cd /volume1/docker/kdone-home`을 실행하고 `sudo docker compose up -d --build`로 재빌드·재실행합니다. 화면 파일 복사 후 브라우저에서 Ctrl+F5로 새로고침합니다. 실제 `config/settings.json`, `config/secrets.json`과 데이터 볼륨은 유지하세요. 개발 시 `python package_webstation.py`를 실행하면 `artifacts/web/`에 복사용 최신 파일이 생성됩니다.
 
 실제 기기에서는 관리자 로그인, 인증, 조회, 방 하나의 전원·온도, 환기, 예약을 순서대로 확인하세요.
 개발 환경에서는 실제 계정에 접속하거나 가정 기기를 제어하지 않았습니다.
 
 ## 외부 API · 아이폰 단축어
 
-설정과 요청 예시는 [EXTERNAL_API.md](EXTERNAL_API.md)에 정리되어 있습니다. 외부 API를 적용할 때는 PC의 `webapp.py`, `home_service.py`, `schedules.py`, `config_store.py`를 NAS `/volume1/docker/kdone-home/`에 덮어쓰고 재빌드합니다. Web Station에는 PC `artifacts/webstation/api.php`를 NAS `/volume1/web/kdone/api.php`로 복사합니다. 기존 설정 파일은 유지하고 `config/secrets.json`에 `api_keys`를 추가합니다. 키는 외부 설정에서 읽으며 소스·화면 파일에 넣지 않습니다. HTTP 웹 로그인 설정과 별개로 외부 API는 Web Station HTTPS로 호출합니다. 인터넷 접근 주소·인증서·공유기 설정은 NAS 환경에서 별도로 확인해야 합니다.
+설정과 요청 예시는 [EXTERNAL_API.md](EXTERNAL_API.md)에 정리되어 있습니다. 외부 API를 적용할 때는 PC의 `webapp.py`, `home_service.py`, `schedules.py`, `config_store.py`를 NAS `/volume1/docker/kdone-home/`에 덮어쓰고 재빌드합니다. Web Station에는 PC `artifacts/web/api.php`를 NAS `/volume1/web/kdone/api.php`로 복사합니다. 기존 설정 파일은 유지하고 `config/secrets.json`에 `api_keys`를 추가합니다. 키는 외부 설정에서 읽으며 소스·화면 파일에 넣지 않습니다. HTTP 웹 로그인 설정과 별개로 외부 API는 Web Station HTTPS로 호출합니다. 인터넷 접근 주소·인증서·공유기 설정은 NAS 환경에서 별도로 확인해야 합니다.

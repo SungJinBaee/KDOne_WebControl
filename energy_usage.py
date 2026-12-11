@@ -33,12 +33,14 @@ def reading_date(raw):
     raise ValueError("사용량 응답의 날짜 형식을 확인하지 못했습니다.")
 
 
-def query_ranges(category, period, selected, compare, today=None):
+def query_ranges(category, period, selected, compare, today=None, *, compare_range="full"):
     today = today or datetime.now(timezone(timedelta(hours=9))).date()
     if category not in CATEGORIES or period not in ("Day", "Month") or not isinstance(selected, str):
         raise ValueError("사용량 종류와 조회 기간을 확인하세요.")
     if compare not in ("0", "1"):
         raise ValueError("전년 비교 여부를 확인하세요.")
+    if compare_range not in ("same_date", "full"):
+        raise ValueError("전년 비교 범위를 확인하세요.")
     if period == "Day":
         if not re.fullmatch(r"[0-9]{4}-[0-9]{2}", selected):
             raise ValueError("일별 조회는 YYYY-MM 형식으로 선택하세요.")
@@ -56,9 +58,11 @@ def query_ranges(category, period, selected, compare, today=None):
     end = min(end, today)
     ranges = [("current", start, end)]
     if compare == "1":
-        # App comparison uses the whole previous month/year, not elapsed days.
         previous_end = (date(year-1, month, calendar.monthrange(year-1, month)[1])
                         if period == "Day" else date(year-1, 12, 31))
+        if compare_range == "same_date":
+            previous_day = min(end.day, calendar.monthrange(year - 1, end.month)[1])
+            previous_end = date(year - 1, end.month, previous_day)
         ranges.append(("previous", date(year-1, month, 1), previous_end))
     return ranges
 

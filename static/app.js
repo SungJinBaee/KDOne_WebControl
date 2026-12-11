@@ -452,16 +452,36 @@ $("usage-form").addEventListener("change",()=>{
   const daily=$("usage-period").value==="Day";
   $("usage-month-label").hidden=!daily;$("usage-month").required=daily;$("usage-month").disabled=!daily;
   $("usage-year-label").hidden=daily;$("usage-year").required=!daily;$("usage-year").disabled=daily;
+  $("usage-compare-options").hidden=!$("usage-compare").checked;
+  $("usage-compare-full-label").textContent=daily?"전년 월 전체":"전년 연도 전체";
   $("usage-result").replaceChildren();$("usage-status").textContent="선택한 조건으로 사용량을 조회하세요.";
 });
 $("usage-year").disabled=true;
+function usageQuery() {
+  const period=$("usage-period").value;
+  let compare="0";
+  if($("usage-compare").checked) compare=$("usage-compare-same-date").checked?"same_date":"1";
+  return new URLSearchParams({
+    category:$("usage-category").value,
+    period,
+    selected:$(period==="Day"?"usage-month":"usage-year").value,
+    compare
+  });
+}
+async function queryUsage(query) {
+  const data=await api("usage?"+query);
+  if(query.get("compare")==="same_date" && data.compare_range!=="same_date") {
+    throw new Error("전년 같은 날짜 비교를 사용하려면 서버 업데이트가 필요합니다.");
+  }
+  return data;
+}
 function renderUsage(data) {
   const current=data.current, previous=data.previous;
   const fmt=value=>value==null?"—":Number(value).toLocaleString("ko-KR",{maximumFractionDigits:3});
   const rows=new Map();
   for(const series of [current,previous].filter(Boolean)) {
     const start=new Date(series.start+"T00:00:00Z");
-    const end=data.period==="Day"?new Date(Date.UTC(start.getUTCFullYear(),start.getUTCMonth()+1,0)):new Date(Date.UTC(start.getUTCFullYear(),11,1));
+    const end=new Date(series.end+"T00:00:00Z");
     for(let day=new Date(start);day<=end;data.period==="Day"?day.setUTCDate(day.getUTCDate()+1):day.setUTCMonth(day.getUTCMonth()+1)) {
       const key=day.toISOString().slice(5,data.period==="Day"?10:7);
       rows.set(key,{date:key});
@@ -482,7 +502,7 @@ function renderUsage(data) {
   $("usage-result").innerHTML=`
     <h3>${esc(data.name)} · ${esc(data.selected)}</h3>
     <p>${previous?`전년: ${esc(previous.start)} ~ ${esc(previous.end)}<br>`:""}선택연도: ${esc(current.start)} ~ ${esc(current.end)}</p>
-    <p class="muted small">저장된 일별 확정값의 합계입니다. 누락은 —, 일부 날짜만 있으면 부분 집계로 표시합니다. 검토 대기 중에는 기존 확정값을 유지합니다. 전년은 월말·연말까지 표시합니다. 증감은 선택연도 − 전년입니다.</p>
+    <p class="muted small">저장된 일별 확정값의 합계입니다. 누락은 —, 일부 날짜만 있으면 부분 집계로 표시합니다. 검토 대기 중에는 기존 확정값을 유지합니다. 증감은 선택연도 − 전년입니다.</p>
     ${data.source==="archive"?`<p class="muted small">저장 일수: 선택연도 ${current.stored_days}/${current.expected_days}${current.partial?' (부분 집계)':""}${previous?` · 전년 ${previous.stored_days}/${previous.expected_days}${previous.partial?' (부분 집계)':""}`:""}</p>`:""}
     <div class="usage-table-wrap"><table class="usage-table">
       <caption>${esc(data.name)} ${data.period==="Day"?"일별":"월별"} 사용량${data.demo?" (데모 예제)":""}</caption>
@@ -490,7 +510,7 @@ function renderUsage(data) {
       <tbody>${tableRows}</tbody>
       <tfoot><tr><th scope="row">기록된 항목 합계</th>${previous?`<td>${value(total(previous))}</td>`:""}<td>${value(total(current))}</td>${previous?`<td>${difference(total(current),total(previous))}</td>`:""}</tr></tfoot>
     </table></div>`;
-  if(previous) {
+  if(previous && data.compare_range!=="same_date") {
     const start=new Date(previous.start+"T00:00:00Z");
     const expectedEnd=data.period==="Day"?new Date(Date.UTC(start.getUTCFullYear(),start.getUTCMonth()+1,0)):new Date(Date.UTC(start.getUTCFullYear(),11,31));
     if(previous.end!==expectedEnd.toISOString().slice(0,10)) {
@@ -503,7 +523,7 @@ function renderUsage(data) {
 $("usage-form").addEventListener("submit",async event=>{
   event.preventDefault();
   if($("usage-submit").disabled) return;
-  const query=new URLSearchParams({category:$("usage-category").value,period:$("usage-period").value,selected:$("usage-period").value==="Day"?$("usage-month").value:$("usage-year").value,compare:$("usage-compare").checked?"1":"0"});
+  const query=usageQuery();
   const controls=[...$("usage-form").querySelectorAll("input,select,button")], disabled=controls.map(control=>control.disabled);
   controls.forEach(control=>control.disabled=true);
   $("usage-result").replaceChildren();$("usage-status").textContent="사용량을 조회하고 있습니다…";
@@ -511,7 +531,7 @@ $("usage-form").addEventListener("submit",async event=>{
     let refreshMessage="";
     try {refreshMessage=(await api("usage/refresh",{category:$("usage-category").value})).message;}
     catch(error) {refreshMessage="최근 3일 재수집 실패. 저장된 값으로 표시합니다: "+error.message;}
-    const data=await api("usage?"+query);
+    const data=await queryUsage(query);
     if(!initialized) return;
     renderUsage(data);
     $("usage-status").textContent=(data.demo?"데모 예제 · ":"")+(data.current.points.length?"조회 완료":"해당 기간에 조회된 기록이 없습니다.");
@@ -566,8 +586,8 @@ $("usage-retry").addEventListener("click",async event=>{
   catch(error){$("usage-edit-status").textContent=error.message;}finally{button.disabled=false;}
 });
 async function showStoredUsage() {
-  const query=new URLSearchParams({category:$("usage-category").value,period:$("usage-period").value,selected:$("usage-period").value==="Day"?$("usage-month").value:$("usage-year").value,compare:$("usage-compare").checked?"1":"0"});
-  renderUsage(await api("usage?"+query));
+  const query=usageQuery();
+  renderUsage(await queryUsage(query));
 }
 $("usage-reviews").addEventListener("click",async event=>{
   const button=event.target.closest("[data-review-id]");if(!button||button.disabled)return;
@@ -608,7 +628,18 @@ $("usage-edit-form").addEventListener("submit",async event=>{
     usageEditVersion=null;await showStoredUsage();await loadUsageMaintenance();
   }catch(error){$("usage-edit-status").textContent=error.message;usageEditVersion=null;}
 });
-$("today").textContent=new Date().toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul",year:"numeric",month:"long",day:"numeric",weekday:"short"});
+let headerDateTimer;
+function updateHeaderDate() {
+  clearTimeout(headerDateTimer);
+  const now=Date.now(),day=86400000,koreaOffset=9*3600000;
+  $("today").textContent=new Date(now).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul",year:"numeric",month:"long",day:"numeric",weekday:"short"});
+  const midnight=(Math.floor((now+koreaOffset)/day)+1)*day-koreaOffset;
+  headerDateTimer=setTimeout(updateHeaderDate,Math.max(1000,midnight-now+50));
+}
+document.addEventListener("visibilitychange",()=>{if(!document.hidden)updateHeaderDate();});
+window.addEventListener("pageshow",updateHeaderDate);
+window.addEventListener("focus",updateHeaderDate);
+updateHeaderDate();
 window.cooling.configure(api,updateSharedRefresh);
 bootstrap();
 setInterval(()=>{if(initialized&&!document.hidden&&!document.querySelector("dialog[open]")&&!document.activeElement?.matches("input,select")&&!loading)refresh().catch(error=>toast(error.message,true));},60000);

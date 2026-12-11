@@ -38,6 +38,18 @@ def amount(value):
         raise ValueError('사용량은 0 이상 10^15 이하의 유한한 숫자여야 합니다.') from None
 
 
+def missing_amount(valid, raw, reason):
+    if valid or reason not in ('재조회 응답에서 기록 누락','사용량은 0 이상의 숫자여야 합니다.','사용량은 0 이상 10^15 이하의 유한한 숫자여야 합니다.'):
+        return False
+    value=raw.get('Amount')
+    return value is None or (isinstance(value,str) and not value.strip())
+
+
+def zero_missing_pair(previous, value, valid, raw, reason):
+    return ((previous is not None and Decimal(previous)==0 and missing_amount(valid,raw,reason))
+            or (previous is None and valid and value is not None and Decimal(value)==0))
+
+
 class UsageArchive:
     def __init__(self, path, home):
         self.path, self.home = Path(path), home
@@ -68,6 +80,21 @@ class UsageArchive:
               CREATE INDEX IF NOT EXISTS reviews_day ON reviews(category,day,status);
             ''')
             db.execute("UPDATE tasks SET state='pending' WHERE state='running'")
+            self.exempt_zero_missing_reviews(db)
+
+    @staticmethod
+    def exempt_zero_missing_reviews(db, category=None, day=None, zero_arrived=False):
+        query="SELECT r.*,o.amount candidate,o.valid,o.raw,o.reason observation_reason FROM reviews r JOIN observations o ON o.id=r.observation WHERE r.status='pending'"
+        params=()
+        if category is not None:
+            query+=' AND r.category=? AND r.day=?';params=(category,day)
+        for row in db.execute(query,params).fetchall():
+            raw=json.loads(row['raw'])
+            exempt=zero_missing_pair(row['old_amount'],row['candidate'],row['valid'],raw,row['observation_reason'])
+            if zero_arrived and row['old_amount'] is None and missing_amount(row['valid'],raw,row['observation_reason']):
+                exempt=True
+            if row['day'] and exempt:
+                db.execute("UPDATE reviews SET status='exempt',note='0과 값 없음 사이 변화는 검토 제외',resolved=? WHERE id=?",(time.time(),row['id']))
 
     @contextmanager
     def db(self):
@@ -171,6 +198,9 @@ class UsageArchive:
                 old = existing.get(day)
                 reason = record['reason']
                 percentage_exempt = day in percentage_exempt_days
+                zero_missing=bool(day) and zero_missing_pair(old['amount'] if old else None,value,record['valid'],record['raw'],reason)
+                if day and record['valid'] and value=='0' and (not old or Decimal(old['amount'])==0):
+                    self.exempt_zero_missing_reviews(db,category,day,zero_arrived=True)
                 # Retain the audit but retire recent percentage-only holds
                 # when a fresh, valid observation is available under the new rule.
                 if percentage_exempt and record['valid']:
@@ -197,7 +227,7 @@ class UsageArchive:
                                    for r in self.related_reviews(db,category,day,'keep'))
                 duplicate = reason and any(r['base_version']==(old['version'] if old else 0) and self.same_candidate(r,candidate)
                                             for r in self.related_reviews(db,category,day,'pending'))
-                if reason and not kept and not duplicate:
+                if reason and not kept and not duplicate and not zero_missing:
                     db.execute('INSERT INTO reviews(observation,category,day,old_amount,old_unit,base_version,reason) VALUES (?,?,?,?,?,?,?)',
                         (observation,category,day,old['amount'] if old else None,old['unit'] if old else None,old['version'] if old else 0,reason))
                 elif not reason and not kept and record['valid'] and (not old or value != old['amount'] or unit != old['unit']):
@@ -347,9 +377,9 @@ class UsageArchive:
         output.seek(0)
         return output
 
-    def query(self, category, period, selected, compare):
+    def query(self, category, period, selected, compare, *, compare_range="full"):
         try:
-            ranges = query_ranges(category,period,selected,compare)
+            ranges = query_ranges(category, period, selected, compare, compare_range=compare_range)
         except ValueError as exc:
             raise HomeError(str(exc)) from None
         # Demo data is explicitly synthetic and stored in a separate database.
@@ -361,7 +391,8 @@ class UsageArchive:
                 if count < (end-start).days+1:
                     self.fetch(category,start,end,'demo')
         result = {'category':category,'name':CATEGORIES[category],'period':period,'selected':selected,
-                  'demo':self.home.demo,'source':'archive','updated':time.time()}
+                  'demo':self.home.demo,'source':'archive','updated':time.time(),
+                  'compare_range':compare_range}
         with self.db() as db:
             self.check_owner(db)
             for label,start,end in ranges:

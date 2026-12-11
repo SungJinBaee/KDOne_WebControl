@@ -21,7 +21,7 @@ def package():
     target = root / "artifacts/kdone-webstation.zip"
     target.parent.mkdir(exist_ok=True)
     # Also export ordinary files for direct File Station copying.
-    folder = root / "artifacts" / "webstation"
+    folder = root / "artifacts" / "web"
     for name, content in files.items():
         destination = folder / name
         destination.parent.mkdir(parents=True, exist_ok=True)

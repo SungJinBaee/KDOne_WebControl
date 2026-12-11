@@ -55,7 +55,7 @@ sudo docker compose logs --tail=30 home-hub
 curl -s http://127.0.0.1:8090/api/session
 ```
 
-4. artifacts/webstation/의 index.html, api.php, static/을 NAS web/home-control-hub에 함께 덮어씁니다.
+4. artifacts/web/의 index.html, api.php, static/을 NAS web/home-control-hub에 함께 덮어씁니다.
 5. 기존 HTTPS 2601 사이트에 로그인하고 로컬 상태 조회를 누릅니다. 제어 경로가 추가됐으므로 이번 업데이트에서는 api.php도 반드시 교체합니다.
 
 NAS에서 bridge 네트워크로는 응답을 받지 못했고 host 네트워크에서는 성공했습니다. 새 compose는 network_mode: host입니다. API는 127.0.0.1:8090에만 바인딩하므로 Web Station의 프록시 주소는 유지됩니다. 이전 8088 컨테이너 포트 매핑은 사용하지 않습니다. 기존 운영 프로젝트는 변경하지 않습니다.

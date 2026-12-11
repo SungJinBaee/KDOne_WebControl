@@ -5,7 +5,7 @@
   <meta name="theme-color" content="#142c29"><title>KDOne · 우리 집 관리</title>
   <meta name="kdone-api-base" content="api/">
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='12' fill='%23142c29'/%3E%3Cpath d='M10 21L20 12L30 21V30H23V23H17V30H10Z' fill='%23b6ebd2'/%3E%3C/svg%3E">
-  <link rel="stylesheet" href="static/app.css"><script src="static/cooling.js" defer></script><script src="static/app.js" defer></script>
+  <link rel="stylesheet" href="static/app.css"><script src="static/cooling.js" defer></script><script src="static/app.js?v=5140d86b2169" defer></script>
 </head>
 <body>
 <svg class="svg-defs" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><defs>
@@ -79,6 +79,11 @@
           <div class="form-row"><label>항목<select id="usage-category"><option value="Electricity">전기</option><option value="Water">수도</option><option value="Heating">난방</option><option value="Hotwater">온수</option><option value="Gas">가스</option></select></label><label>조회 방식<select id="usage-period"><option value="Day">일별</option><option value="Month">월별</option></select></label></div>
           <div class="form-row"><label id="usage-month-label">조회 월<input id="usage-month" type="month" min="2023-01" required></label><label id="usage-year-label" hidden>조회 연도<input id="usage-year" type="number" min="2023" step="1"></label></div>
           <label class="checkbox-label"><input id="usage-compare" type="checkbox">전년 같은 기간과 비교</label>
+          <fieldset id="usage-compare-options" hidden>
+            <legend>전년 비교 범위</legend>
+            <label class="checkbox-label"><input id="usage-compare-same-date" name="usage-compare-range" type="radio" value="same_date">전년 같은 날짜</label>
+            <label class="checkbox-label"><input name="usage-compare-range" type="radio" value="full" checked><span id="usage-compare-full-label">전년 월 전체</span></label>
+          </fieldset>
           <button id="usage-submit" class="button primary" type="submit">사용량 조회</button>
         </form>
         <p id="usage-status" role="status" aria-live="polite">아직 조회하지 않았습니다.</p>
