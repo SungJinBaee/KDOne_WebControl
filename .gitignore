@@ -6,7 +6,15 @@ __pycache__/
 .env.*
 !.env.example
 data/
-artifacts/
+/artifacts/*
+!/artifacts/docker/
+!/artifacts/web/
+/artifacts/docker/config/*
+!/artifacts/docker/config/*.example.json
+/artifacts/**/*.zip
+/artifacts/**/*.log
+/artifacts/**/*.sqlite*
+/artifacts/**/*.db
 .pytest_cache/
 config/settings.json
 config/secrets.json

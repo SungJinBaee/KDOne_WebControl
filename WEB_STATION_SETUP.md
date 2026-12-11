@@ -34,9 +34,8 @@ Python 컨테이너와 계정·예약 데이터는 그대로 사용합니다. �
 
 ## 순서
 
-1. `artifacts/kdone-webstation.zip`을 NAS에 업로드합니다.
-2. File Station의 `web` 공유 폴더 아래 `kdone` 폴더를 만들고 그 안에 압축을 풉니다.
-   냉방 통합 버전은 다음 여섯 파일을 공개 웹 폴더에 함께 복사합니다.
+1. 저장소의 `artifacts/web/`에서 Web Station 배포 파일을 준비합니다.
+2. File Station의 `web` 공유 폴더 아래 `kdone` 폴더에 다음 여섯 파일을 함께 복사합니다.
 
    ```text
    index.html
@@ -71,7 +70,7 @@ PC에서 다음 명령으로 항상 같은 버전의 HTML·JS·CSS를 묶습니�
 .\.venv\Scripts\python.exe package_webstation.py
 ```
 
-생성된 ZIP 네 파일을 NAS `web/kdone`에 함께 교체합니다. JavaScript와 CSS 주소에 내용 기반 버전이
+`artifacts/web/`에 생성된 여섯 파일을 NAS `web/kdone`에 함께 복사합니다. JavaScript와 CSS 주소에 내용 기반 버전이
 붙어 있어 이전 브라우저 캐시가 섞이는 것을 줄입니다. 실제 `config`는 웹 폴더에 복사하지 마세요.
 
 ## 현재 검증 범위

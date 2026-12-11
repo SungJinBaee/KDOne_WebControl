@@ -140,7 +140,7 @@ NAVIEN 홈네트워크 서버
 | [WEB_STATION_SETUP.md](WEB_STATION_SETUP.md) | Web Station과 PHP API 연결 |
 | [EXTERNAL_API.md](EXTERNAL_API.md) | API 키, 외부 호출, 아이폰 단축어 |
 
-Docker와 Web Station 복사 파일을 함께 생성하려면 package_deploy.py를 실행합니다. 복사용 폴더는 각각 artifacts/docker/와 artifacts/web/입니다.
+Docker와 Web Station 복사 파일을 함께 생성하려면 `python package_deploy.py`를 실행합니다. 배포용 파일은 각각 `artifacts/docker/`와 `artifacts/web/`에 생성되며 Git으로 관리합니다. 패키징 때 함께 생성되는 ZIP은 Git에서 제외됩니다.
 
 Web Station용 복사 파일만 생성합니다.
 
