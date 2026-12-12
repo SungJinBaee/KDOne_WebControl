@@ -1,0 +1,14 @@
+{
+  "name": "KDOne Home",
+  "short_name": "KDOne",
+  "lang": "ko",
+  "start_url": "../",
+  "scope": "../",
+  "display": "standalone",
+  "background_color": "#f5f7f5",
+  "theme_color": "#142c29",
+  "icons": [
+    { "src": "icons/kdone-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/kdone-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

@@ -1,6 +1,6 @@
 # 냉방 통합 화면
 
-냉방 메뉴 추가 버전은 `static/cooling.js`, `static/cooling.css`가 포함된 총 6개 파일입니다. 기존 화면과 함께 `index.html`, `api.php`, `static/` 전체를 교체하세요. 새 냉방 API 허용 경로가 필요하므로 PHP 파일도 교체합니다. Python 변경도 포함하므로 이번 업데이트는 Docker를 재빌드해야 합니다. 자세한 순서는 [COOLING_INTEGRATION.md](COOLING_INTEGRATION.md)를 참고하세요.
+냉방 메뉴 추가 버전은 `static/cooling.js`, `static/cooling.css`가 포함됩니다. 기존 화면과 함께 `index.html`, `api.php`, `static/` 전체를 교체하세요. 새 냉방 API 허용 경로가 필요하므로 PHP 파일도 교체합니다. Python 변경도 포함하므로 이번 업데이트는 Docker를 재빌드해야 합니다. 자세한 순서는 [COOLING_INTEGRATION.md](COOLING_INTEGRATION.md)를 참고하세요.
 
 # Web Station에서 화면 제공하기
 
@@ -35,7 +35,7 @@ Python 컨테이너와 계정·예약 데이터는 그대로 사용합니다. �
 ## 순서
 
 1. 저장소의 `artifacts/web/`에서 Web Station 배포 파일을 준비합니다.
-2. File Station의 `web` 공유 폴더 아래 `kdone` 폴더에 다음 여섯 파일을 함께 복사합니다.
+2. File Station의 `web` 공유 폴더 아래 `kdone` 폴더에 다음 배포 파일을 함께 복사합니다.
 
    ```text
    index.html
@@ -44,6 +44,9 @@ Python 컨테이너와 계정·예약 데이터는 그대로 사용합니다. �
    static/app.css
    static/cooling.js
    static/cooling.css
+   static/manifest.json
+   static/icons/kdone-192.png
+   static/icons/kdone-512.png
    ```
 
 3. Web Station에서 이 폴더를 문서 루트로 하는 PHP 웹 서비스를 등록합니다.
@@ -70,8 +73,14 @@ PC에서 다음 명령으로 항상 같은 버전의 HTML·JS·CSS를 묶습니�
 .\.venv\Scripts\python.exe package_webstation.py
 ```
 
-`artifacts/web/`에 생성된 여섯 파일을 NAS `web/kdone`에 함께 복사합니다. JavaScript와 CSS 주소에 내용 기반 버전이
+`artifacts/web/`에 생성된 파일을 NAS `web/kdone`에 함께 복사합니다. JavaScript와 CSS 주소에 내용 기반 버전이
 붙어 있어 이전 브라우저 캐시가 섞이는 것을 줄입니다. 실제 `config`는 웹 폴더에 복사하지 마세요.
+
+## 홈 화면에 설치
+
+신뢰할 수 있는 인증서가 적용된 Web Station HTTPS 주소를 브라우저에서 엽니다. Android Chrome은 메뉴의 **앱 설치** 또는 **홈 화면에 추가**, iPhone Safari는 **공유 → 홈 화면에 추가**를 사용합니다. 설치한 앱은 기존 KDOne 주소로 연결됩니다. 설치 후에도 로그인과 기기 제어에는 NAS 연결이 필요합니다.
+
+HTTPS 2501로 접속하는 운영 사이트에 적용한 뒤 Android 태블릿 Chrome에서 설치 성공을 확인했습니다. 같은 주소에 인증서 경고가 다시 표시되면 Chrome의 연결 상태를 먼저 확인하세요. 인증서 설정을 바로잡은 직후에는 사이트 데이터를 지우고 새로 접속하면 이전 연결 상태가 갱신될 수 있습니다.
 
 ## 현재 검증 범위
 
