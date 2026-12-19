@@ -252,7 +252,12 @@ def create_app(config=None, service=None, local_client=None):
         data = request.get_json()
         if data.get("confirm") is not True:
             raise HomeError("제어 확인이 필요합니다.")
-        return jsonify(home.control(data.get("action")))
+        action = data.get("action")
+        if isinstance(action, dict) and action.get("family") == "lights":
+            return jsonify(home.control_light(action))
+        if isinstance(action, dict) and action.get("family") == "heating":
+            return jsonify(home.control_heating(action))
+        return jsonify(home.control(action))
 
     @app.post("/api/elevator")
     def elevator():

@@ -1,5 +1,7 @@
 """One household connection with external configuration and optional saved auth."""
 import contextlib
+from concurrent.futures import Future
+from dataclasses import dataclass, field
 import io
 import json
 import threading
@@ -26,11 +28,15 @@ class HomeError(Exception):
         self.auth_rejected = auth_rejected
 
 
+# redirect_stdout changes process-wide state. Keep it out of concurrent I/O.
+_output_lock = threading.Lock()
+
+
 class HomeAPI(KDOneAPI):
     """Use explicit timeouts; never log encryption keys or remote bodies."""
     def _send_request(self, endpoint, data):
         key = random_key()
-        with contextlib.redirect_stdout(io.StringIO()):
+        with _output_lock, contextlib.redirect_stdout(io.StringIO()):
             body = encrypt_payload(key, json.dumps(data))
         response = requests.post(self.base_url + endpoint, data=body, headers={
             "Content-Type": "text/plain", "User-Agent": "homenet/10 CFNetwork/1568.200.51 Darwin/24.1.0",
@@ -39,7 +45,7 @@ class HomeAPI(KDOneAPI):
         try:
             response_key = response.headers.get("x-message-id")
             if response_key:
-                with contextlib.redirect_stdout(io.StringIO()):
+                with _output_lock, contextlib.redirect_stdout(io.StringIO()):
                     payload = json.loads(decrypt_payload(response_key, response.text))
             else:
                 payload = response.json()
@@ -74,6 +80,18 @@ def group_rows(rows):
     return list(devices.values())
 
 
+@dataclass
+class ControlBatch:
+    api: HomeAPI
+    initial: list
+    starts: dict = field(default_factory=dict)
+    targets: set = field(default_factory=set)
+    active: int = 0
+    done: threading.Event = field(default_factory=threading.Event)
+    devices: list | None = None
+    updated: float | None = None
+
+
 class HomeService:
     def __init__(self, demo=False, config_store=None):
         self.demo = demo
@@ -86,6 +104,8 @@ class HomeService:
         self.auth_warning = ""
         self.maintenance_stop = threading.Event()
         self.lock = threading.RLock()
+        self.light_batch = None
+        self.heating_batch = None
         self.api = None
         self.pending = None
         self.complex_name = "호반써밋동탄"
@@ -302,6 +322,9 @@ class HomeService:
             errors = {}
             if refresh and self.connected:
                 for family in TYPES:
+                    if ((family == "lights" and self.light_batch is not None)
+                            or (family == "heating" and self.heating_batch is not None)):
+                        continue
                     try:
                         self.devices(family)
                     except HomeError as error:
@@ -359,8 +382,97 @@ class HomeService:
             "Group_Id": action["group"], "Sub_Id": action["sub"],
             "Status_Type": action["field"], "Status": action["value"]})
 
+    def control_light(self, action):
+        return self._parallel_control("lights", action)
+
+    def control_heating(self, action):
+        return self._parallel_control("heating", action)
+
+    def _parallel_control(self, family, action):
+        """Share preflight and readback among overlapping browser requests."""
+        heating = family == "heating"
+        label = "난방" if heating else "조명"
+        if not isinstance(action, dict) or action.get("family") != family:
+            raise HomeError("기기 종류를 확인하세요.")
+        with self.lock:
+            if self.demo:
+                return self.control(action)
+            batch = self.heating_batch if heating else self.light_batch
+            if batch is None:
+                initial = self.devices(family)
+                batch = ControlBatch(self.api, initial)
+            if self.api is not batch.api:
+                raise HomeError("연결이 변경되었습니다. 새로고침하세요.", 409)
+            clean, _ = self.validate(action, batch.initial)
+            room = clean["group"], clean["sub"]
+            key = (*room, clean["field"]) if heating else room
+            if key in batch.targets:
+                raise HomeError(f"이미 제어 중인 {label} 항목입니다.", 409)
+            api = batch.api
+            payload = dict(Complex=api.complex_id, Access_Token=api.access_token,
+                           Refresh_Token=api.refresh_token, Device_Type=TYPES[family],
+                           Group_Id=room[0], Sub_Id=room[1], Status_Type=clean["field"],
+                           Status=clean["value"])
+            batch.targets.add(key)
+            batch.active += 1
+            if heating:
+                previous = batch.starts.get(room)
+                started = batch.starts[room] = Future()
+                self.heating_batch = batch
+            else:
+                self.light_batch = batch
+
+        # Space starts only within a room. Never wait for the previous response.
+        warning = None
+        try:
+            if heating:
+                try:
+                    if previous is not None:
+                        time.sleep(max(0, previous.result() + 0.1 - time.monotonic()))
+                    if self.api is not api:
+                        raise HomeError("연결이 변경되어 전송하지 않았습니다.", 409)
+                finally:
+                    started.set_result(time.monotonic())
+            self._network(lambda: api._send_request("/device/control", payload))
+        except HomeError as error:
+            warning = str(error)
+        finally:
+            with self.lock:
+                batch.active -= 1
+                if not batch.active:
+                    try:
+                        if self.api is api:
+                            batch.devices = self.devices(family)
+                            batch.updated = self.updated
+                    except HomeError:
+                        pass
+                    finally:
+                        if heating:
+                            self.heating_batch = None
+                        else:
+                            self.light_batch = None
+                        batch.done.set()
+
+        batch.done.wait()
+        if batch.devices is None:
+            raise HomeError(f"최종 상태를 확인하지 못했습니다. {label} 상태를 새로고침하세요.", 502)
+        actual = next((d["states"].get(clean["field"]) for d in batch.devices
+                       if (d["group"], d["sub"]) == room), None)
+        matches = actual == clean["value"]
+        if clean["field"] == "SettingTemp":
+            try:
+                matches = Decimal(str(actual)) == Decimal(clean["value"])
+            except InvalidOperation:
+                matches = False
+        if not matches and not warning:
+            warning = "요청한 상태가 확인되지 않았습니다."
+        return {"devices": batch.devices, "updated": batch.updated, "warning": warning, "message": f"{label} 상태를 조회했습니다."}
+
     def control(self, action):
         with self.lock:
+            if (self.light_batch and isinstance(action, dict) and action.get("family") == "lights"
+                    and (str(action.get("group")), str(action.get("sub"))) in self.light_batch.targets):
+                raise HomeError("이미 제어 중인 조명입니다.", 409)
             clean, device = self.validate(action)
             if clean["family"] == "ventilation" and clean["field"] == "Mode":
                 if device["states"].get("Mode") == "Sleep" and clean["value"] not in ("Sleep", "Normal"):

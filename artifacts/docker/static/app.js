@@ -124,20 +124,140 @@ document.querySelectorAll("[data-tab]").forEach(button=>button.addEventListener(
 
 function actionData(family, device, field, value) { return {family,group:device.group,sub:device.sub,field,value:String(value)}; }
 function attrs(family,device,field,value) { return `data-family="${family}" data-group="${esc(device.group)}" data-sub="${esc(device.sub)}" data-field="${field}" data-value="${esc(value)}"`; }
+const pendingLights=new Map();
+let lightRevision=0;
+const lightKey=device=>JSON.stringify([device.group,device.sub]);
+function visibleLights(){
+  return (state.devices.lights||[]).map(device=>{
+    const pending=pendingLights.get(lightKey(device));
+    return pending?{...device,states:{...device.states,OnOffStatus:pending.value}}:device;
+  });
+}
+async function switchLight(device,value){
+  const key=lightKey(device);
+  if(pendingLights.has(key)) return;
+  const pending={value};
+  pendingLights.set(key,pending);
+  renderLightPanel();
+  try {
+    const action=actionData("lights",device,"OnOffStatus",value);
+    const result=await api("control",{action,confirm:true});
+    if(pendingLights.get(key)!==pending) return;
+    // A late response for one light must never replace another light's newer state.
+    const actual=result.devices.find(item=>lightKey(item)===key);
+    if(!actual || !["On","Off"].includes(actual.states.OnOffStatus))
+      throw new Error("상태 미확인. 새로고침해 주세요.");
+    state.devices.lights=state.devices.lights.map(item=>lightKey(item)===key?actual:item);
+    state.updated=Date.now()/1000;
+    if(result.warning) toast(device.name+" · "+result.warning,true);
+  } catch(error){
+    if(pendingLights.get(key)===pending) toast(device.name+" · "+error.message,true);
+  } finally {
+    if(pendingLights.get(key)===pending){
+      pendingLights.delete(key);
+      lightRevision++;
+      renderLightPanel();
+    }
+  }
+}
 function toggle(family,device,field) {
+  const busy=family==="lights"&&pendingLights.has(lightKey(device));
   const on=device.states[field]==="On";
-  return `<button class="toggle${on?" on":""}" role="switch" aria-checked="${on}" aria-label="${esc(device.name)} ${fieldLabels[field]} ${on?"끄기":"켜기"}" ${attrs(family,device,field,on?"Off":"On")}></button>`;
+  return `<button class="toggle${on?" on":""}" role="switch" ${busy?'disabled aria-busy="true"':""} aria-checked="${on}" aria-label="${esc(device.name)} ${fieldLabels[field]} ${on?"끄기":"켜기"}" ${attrs(family,device,field,on?"Off":"On")}></button>`;
 }
 function empty(container,text="기기 연결 후 표시됩니다.") { $(container).innerHTML=`<div class="empty">${esc(text)}</div>`; }
 function renderLights() {
-  const list=state.devices.lights||[];
+  const list=visibleLights();
   if(!list.length) return empty("lights-grid",state.connected?"조회된 조명이 없습니다.":undefined);
-  $("lights-grid").innerHTML=list.map(device=>{const on=device.states.OnOffStatus==="On";return `<article class="device-card light-card${on?" on":""}"><span class="device-icon">${icon("light")}</span>${"OnOffStatus" in device.states?toggle("lights",device,"OnOffStatus"):""}<h3>${esc(device.name)}</h3><div class="device-state">${on?"켜짐":"꺼짐"}</div></article>`;}).join("");
+  $("lights-grid").innerHTML=list.map(device=>{const on=device.states.OnOffStatus==="On";return `<article class="device-card light-card${on?" on":""}"><span class="device-icon">${icon("light")}</span>${"OnOffStatus" in device.states?toggle("lights",device,"OnOffStatus"):""}<h3>${esc(device.name)}</h3><div class="device-state">${pendingLights.has(lightKey(device))?(on?"켜는 중…":"끄는 중…"):(on?"켜짐":"꺼짐")}</div></article>`;}).join("");
+}
+const pendingHeat=new Map(), heatDrafts=new Map();
+const heatUpdated=new Map();
+let heatRevision=0;
+const heatKey=(device,field)=>JSON.stringify([device.group,device.sub,field]);
+function resetHeating(){
+  pendingHeat.clear();
+  heatDrafts.clear();
+  heatUpdated.clear();
+  heatRevision++;
+}
+function paintHeating(){
+  const list=state.devices.heating||[];
+  $("heating-grid").querySelectorAll(".heating-card").forEach((card,index)=>{
+    const device=list[index];
+    if(!device) return;
+    const input=card.querySelector("input"), progress=[];
+    for(const button of card.querySelectorAll("[data-field]")){
+      const field=button.dataset.field, key=heatKey(device,field);
+      const pending=pendingHeat.get(key), value=pending?.value??device.states[field];
+      button.disabled=!!pending;
+      button.setAttribute("aria-busy",String(!!pending));
+      if(pending) progress.push(fieldLabels[field]);
+      if(field==="SettingTemp"){
+        input.disabled=!!pending;
+        card.querySelectorAll("[data-step]").forEach(step=>step.disabled=!!pending);
+        if(!heatDrafts.has(key)) input.value=value??"";
+        else if(document.activeElement!==input) input.value=heatDrafts.get(key);
+        button.textContent=pending?"적용 중…":"온도 적용";
+      }else{
+        const on=value==="On";
+        button.dataset.value=on?"Off":"On";
+        if(field==="Heating"){
+          button.classList.toggle("on",on);
+          button.setAttribute("aria-checked",String(on));
+          button.setAttribute("aria-label",device.name+" 난방 전원 "+(on?"끄기":"켜기"));
+        }else{
+          button.classList.toggle("selected",on);
+          button.textContent=on?"외출 중 · 해제":"외출 설정";
+        }
+      }
+    }
+    card.querySelector("[role=status]").textContent=progress.length?progress.join(" · ")+" 변경 중…":"";
+    card.querySelector(".room-temp strong").textContent=device.states.CurrentTemp??"—";
+  });
+}
+$("heating-grid").addEventListener("input",event=>{
+  if(event.target.matches("input")){
+    const d=event.target.closest(".heating-card").querySelector("[data-temp-input]").dataset;
+    heatDrafts.set(heatKey(d,"SettingTemp"),event.target.value);
+  }
+});
+async function switchHeating(device,field,value){
+  const key=heatKey(device,field);
+  if(pendingHeat.has(key)) return;
+  const pending={value};
+  pendingHeat.set(key,pending);
+  heatDrafts.delete(key);
+  paintHeating();
+  try {
+    const action=actionData("heating",device,field,value);
+    const result=await api("control",{action,confirm:true});
+    if(pendingHeat.get(key)!==pending) return;
+    const actual=result.devices.find(item=>heatKey(item,field)===key);
+    if(actual?.states[field]==null) throw new Error("상태 미확인. 새로고침해 주세요.");
+    // Each response contains a shared snapshot. Ignore older snapshots arriving late.
+    const room=JSON.stringify([device.group,device.sub]);
+    if(!result.updated || result.updated>=(heatUpdated.get(room)||0)){
+      if(result.updated) heatUpdated.set(room,result.updated);
+      state.devices.heating=state.devices.heating.map(item=>heatKey(item,field)===key?actual:item);
+      state.updated=Math.max(state.updated||0,result.updated||0);
+    }
+    if(result.warning) toast(device.name+" · "+fieldLabels[field]+" · "+result.warning,true);
+  } catch(error){
+    if(pendingHeat.get(key)===pending) toast(device.name+" · "+fieldLabels[field]+" · "+error.message,true);
+  } finally {
+    if(pendingHeat.get(key)===pending){
+      pendingHeat.delete(key);
+      heatRevision++;
+      paintHeating();
+    }
+  }
 }
 function renderHeating() {
   const list=state.devices.heating||[];
   if(!list.length) return empty("heating-grid",state.connected?"조회된 난방 기기가 없습니다.":undefined);
-  $("heating-grid").innerHTML=list.map((device,index)=>{const s=device.states,away=s.Mode==="On"; return `<article class="device-card heating-card"><div class="card-top"><h3>${esc(device.name)}</h3>${"Heating" in s?toggle("heating",device,"Heating"):""}</div><div class="room-temp"><strong>${esc(s.CurrentTemp)}</strong><span>℃</span><small>현재 온도</small></div><div class="temperature-control"><button class="step-button" data-step="-1" data-input="temp-${index}" aria-label="설정 온도 1도 낮추기">−</button><div class="temp-value"><input id="temp-${index}" type="number" min="${esc(s.SettingMin)}" max="${esc(s.SettingMax)}" step="1" value="${esc(s.SettingTemp)}" aria-label="${esc(device.name)} 설정 온도">℃</div><button class="step-button" data-step="1" data-input="temp-${index}" aria-label="설정 온도 1도 높이기">+</button></div><div class="room-bottom"><button class="away-button${away?" selected":""}" ${attrs("heating",device,"Mode",away?"Off":"On")}>${away?"외출 중 · 해제":"외출 설정"}</button><button class="small-button" data-temp-input="temp-${index}" ${attrs("heating",device,"SettingTemp",s.SettingTemp)}>온도 적용</button></div></article>`;}).join("");
+  $("heating-grid").innerHTML=list.map((device,index)=>{const s=device.states,away=s.Mode==="On"; return `<article class="device-card heating-card"><div class="card-top"><h3>${esc(device.name)}</h3>${"Heating" in s?toggle("heating",device,"Heating"):""}</div><div class="room-temp"><strong>${esc(s.CurrentTemp)}</strong><span>℃</span><small>현재 온도</small></div><div class="temperature-control"><button class="step-button" data-step="-1" data-input="temp-${index}" aria-label="설정 온도 1도 낮추기">−</button><div class="temp-value"><input id="temp-${index}" type="number" min="${esc(s.SettingMin)}" max="${esc(s.SettingMax)}" step="1" value="${esc(s.SettingTemp)}" aria-label="${esc(device.name)} 설정 온도">℃</div><button class="step-button" data-step="1" data-input="temp-${index}" aria-label="설정 온도 1도 높이기">+</button></div><div class="room-bottom"><button class="away-button${away?" selected":""}" ${attrs("heating",device,"Mode",away?"Off":"On")}>${away?"외출 중 · 해제":"외출 설정"}</button><button class="small-button" data-temp-input="temp-${index}" ${attrs("heating",device,"SettingTemp",s.SettingTemp)}>온도 적용</button></div><small role="status"></small></article>`;}).join("");
+  paintHeating();
 }
 function renderVentilation() {
   const list=state.devices.ventilation||[];
@@ -149,24 +269,28 @@ function renderHybrid() {
   if(!list.length) return empty("hybrid-grid",state.connected?"조회된 주방 안전 기기가 없습니다.":undefined);
   $("hybrid-grid").innerHTML=list.map(device=>{const s=device.states;return [["GasValveStatus","가스밸브","Close","가스 차단"],["InductionStatus","쿡탑 전원","Off","전원 차단"]].filter(([field])=>field in s).map(([field,label,value,button])=>{const safe=s[field]===value;const name=device.name!==device.source_name?`${esc(device.name)} · ${label}`:label;return `<article class="device-card safety-card"><span class="summary-icon ${safe?"safe-icon":"coral"}">${icon("shield")}</span><div><h3>${name}</h3><p>${safe?"차단됨":field==="GasValveStatus"?"열림":"전원 켜짐"}</p></div><button class="button ${safe?"secondary":"danger-button"}" ${attrs("hybrid",device,field,value)}>${button}</button></article>`;}).join("");}).join("");
 }
-function render() {
-  const light=state.devices.lights||[],heat=state.devices.heating||[],vent=state.devices.ventilation||[];
+function renderLightPanel() {
+  const light=visibleLights(),heat=state.devices.heating||[];
   const count=light.filter(d=>d.states.OnOffStatus==="On").length;
   $("stat-lights").innerHTML=`${light.length?count:"—"}<small>개</small>`;
   $("stat-lights-note").textContent=light.length?`전체 ${light.length}개 중 켜짐`:"조회 대기 중";
+  $("nav-light-count").textContent=light.length?count:"";
+  $("welcome-state").textContent=state.connected?`지금 켜진 조명 ${count}개, ${heat.length}개 공간을 관리하고 있어요.`:"월패드 인증으로 우리 집과 연결하세요.";
+  renderLights();
+}
+function render() {
+  const heat=state.devices.heating||[],vent=state.devices.ventilation||[];
   const temps=heat.map(d=>Number(d.states.CurrentTemp)).filter(Number.isFinite);
   $("stat-temp").innerHTML=`${temps.length?(temps.reduce((a,b)=>a+b,0)/temps.length).toFixed(1):"—"}<small>℃</small>`;
   $("stat-temp-note").textContent=heat.length?`${heat.length}개 공간의 현재 온도`:"조회 대기 중";
   const v=vent[0]?.states;
   $("stat-vent").textContent=v?(v.PowerStatus==="On"?"작동 중":"꺼짐"):"—";
   $("stat-vent-note").textContent=v?`${modes[v.Mode]||v.Mode} 모드 · 풍량 ${v.WindPower}단`:"조회 대기 중";
-  $("nav-light-count").textContent=light.length?count:"";
   $("home-name").textContent=state.home_name||state.complex; $("sidebar-complex").textContent=state.complex;
   document.title=`${state.home_name||"우리 집"} · KDOne`;
   $("side-dot").classList.toggle("connected",state.connected);
   $("side-status").innerHTML=`${state.demo?"데모 모드":state.connected?"기기 서버 연결됨":"기기 연결 필요"}<small>NAS HOME SERVER</small>`;
   $("connection-banner").hidden=state.connected;
-  $("welcome-state").textContent=state.connected?`지금 켜진 조명 ${count}개, ${heat.length}개 공간을 관리하고 있어요.`:"월패드 인증으로 우리 집과 연결하세요.";
   $("settings-status").textContent=state.demo?"데모 모드":state.connected?"연결됨":"인증 필요";
   $("settings-complex").textContent=state.complex;
   $("connect-settings").disabled=state.connected;
@@ -181,7 +305,7 @@ function render() {
   if(state.storage_warning) errors.push(state.storage_warning);
   if(state.auth_warning) errors.push(state.auth_warning);
   $("notice").hidden=!errors.length; $("notice").textContent=errors.join(" / ");
-  renderLights();renderHeating();renderVentilation();renderHybrid();setTabVisibility();
+  renderLightPanel();renderHeating();renderVentilation();renderHybrid();setTabVisibility();
 }
 function setTabVisibility(){ $("overview-panel").hidden=currentTab!=="overview"; document.querySelectorAll("[data-section]").forEach(s=>s.hidden=currentTab!=="overview"&&s.dataset.section!==currentTab); }
 async function refresh(remote=true) {
@@ -189,7 +313,16 @@ async function refresh(remote=true) {
   loading=true;$("refresh").disabled=true;
   try { externalSettings=await api("settings");$("saved-code-request").hidden=!externalSettings.saved_account;
     if(!$("complex-query").value||!$("connect-dialog").open)$("complex-query").value=externalSettings.complex_name||"";
-    state=await api(`state${remote?"?refresh=1":""}`);render();await loadJobs(); }
+    const revision=lightRevision, heatingRevision=heatRevision;
+    const next=await api(`state${remote?"?refresh=1":""}`);
+    if(!next.connected || next.complex!==state.complex){
+      pendingLights.clear();
+      resetHeating();
+    }else{
+      if(revision!==lightRevision) next.devices.lights=state.devices.lights;
+      if(heatingRevision!==heatRevision || pendingHeat.size) next.devices.heating=state.devices.heating;
+    }
+    state=next;render();await loadJobs(); }
   finally {loading=false;updateSharedRefresh();}
 }
 function updateSharedRefresh() {
@@ -202,13 +335,21 @@ $("refresh").addEventListener("click",()=>{
 
 document.addEventListener("click",async event=>{
   const step=event.target.closest("[data-step]");
-  if(step){const input=$(step.dataset.input);const value=Number(input.value)+Number(step.dataset.step);input.value=String(Math.max(Number(input.min),Math.min(Number(input.max),value)));return;}
+  if(step){const input=$(step.dataset.input);const value=Number(input.value)+Number(step.dataset.step);input.value=String(Math.max(Number(input.min),Math.min(Number(input.max),value)));input.dispatchEvent(new Event("input",{bubbles:true}));return;}
   const button=event.target.closest("[data-family]");
   if(!button || button.disabled) return;
   const d=button.dataset;
   const device=(state.devices[d.family]||[]).find(item=>item.group===d.group&&item.sub===d.sub);
   if(!device) return;
   const value=d.tempInput?$(d.tempInput).value:d.value;
+  if(d.family==="lights") return switchLight(device,value);
+  if(d.family==="heating"){
+    if(d.tempInput && (!value || !$(d.tempInput).reportValidity())){
+      toast("허용 범위 안의 정수 온도를 입력하세요.",true);
+      return;
+    }
+    return switchHeating(device,d.field,value);
+  }
   button.disabled=true;
   try {const result=await api("control",{action:actionData(d.family,device,d.field,value),confirm:true});state.devices[d.family]=result.devices;if(!result.warning)state.updated=Date.now()/1000;render();toast(result.warning||result.message,!!result.warning);}
   catch(error){toast(error.message,true);}
@@ -263,7 +404,7 @@ $("admin-form").addEventListener("submit",async event=>{
 $("logout").addEventListener("click",async()=>{
   if(state.demo){toast("데모에서는 실제 계정에 로그인하지 않습니다.");return;}
   if(!await confirmAction("관리자 로그아웃","기기 연결과 저장한 예약은 유지됩니다.")) return;
-  try{await api("logout",{});initialized=false;state={connected:false,devices:{},complex:"우리 집"};render();await bootstrap();}catch(error){toast(error.message,true);}
+  try{await api("logout",{});initialized=false;pendingLights.clear();resetHeating();state={connected:false,devices:{},complex:"우리 집"};render();await bootstrap();}catch(error){toast(error.message,true);}
 });
 
 function koreaInputTime(date) { const parts=new Intl.DateTimeFormat("sv-SE",{timeZone:"Asia/Seoul",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hour12:false}).format(date);return parts.replace(" ","T"); }
